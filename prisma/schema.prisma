@@ -1,0 +1,523 @@
+// Modelo de datos — administración de inmuebles en alquiler (caso argentino).
+// Diseño auditado: ver CLAUDE.md ("Reglas de modelado del dominio").
+// Convenciones: montos Decimal(14,2) + moneda explícita; índices/coeficientes Decimal(20,8);
+// nunca float. TZ de negocio: America/Argentina/Buenos_Aires.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ----------------------------- Enums -----------------------------
+
+enum TipoInmueble {
+  DEPARTAMENTO
+  CASA
+  LOCAL
+  COCHERA
+  OTRO
+}
+
+enum Proveedor {
+  AYSA
+  EDENOR
+  EDESUR
+  METROGAS
+  ABL_AGIP
+  EXPENSAS
+  SEGURO
+  INTERNET
+  OTRO
+}
+
+enum TipoInquilino {
+  PERSONA
+  EMPRESA
+}
+
+enum DestinoContrato {
+  VIVIENDA
+  COMERCIAL
+  TEMPORARIO
+}
+
+enum RegimenNormativo {
+  PRE_DNU_70_2023
+  POST_DNU_70_2023
+}
+
+enum Moneda {
+  ARS
+  USD
+}
+
+enum EstadoContrato {
+  BORRADOR
+  VIGENTE
+  FINALIZADO
+  RESCINDIDO
+}
+
+enum RolContratoInquilino {
+  TITULAR
+  COLOCATARIO
+  GARANTE
+}
+
+enum TipoObligacion {
+  ALQUILER
+  AYSA
+  EDENOR
+  EDESUR
+  METROGAS
+  GAS
+  ABL
+  IMPUESTO_INMOBILIARIO
+  EXPENSAS
+  SEGURO_CAUCION
+  SEGURO_INCENDIO
+  INTERNET
+  OTRO
+}
+
+/// Quién: paga/presenta comprobante (pagadorOperativo) o soporta el gasto (aCargoDe).
+enum Parte {
+  PROPIETARIO
+  INQUILINO
+}
+
+enum MontoTipo {
+  FIJO
+  VARIABLE
+}
+
+enum Periodicidad {
+  MENSUAL
+  BIMESTRAL
+  TRIMESTRAL
+  SEMESTRAL
+  ANUAL
+}
+
+enum EstadoFactura {
+  FACTURA_PENDIENTE // variable, sin factura recibida
+  FACTURADO
+  NO_APLICA // monto fijo
+}
+
+/// Derivado de la suma de PagoAplicacion; "en mora" NO se persiste (se deriva por fecha).
+enum EstadoPago {
+  SIN_PAGOS
+  PARCIAL
+  PAGADO
+  ANULADO
+}
+
+enum ComprobanteEstado {
+  NO_REQUIERE
+  PENDIENTE
+  PRESENTADO
+  VERIFICADO
+  RECHAZADO
+}
+
+enum MedioPago {
+  TRANSFERENCIA
+  EFECTIVO
+  MERCADO_PAGO
+  DEBITO_AUTOMATICO
+  OTRO
+}
+
+enum TipoArchivo {
+  COMPROBANTE_PAGO
+  FACTURA
+  CONTRATO_PDF
+  OTRO
+}
+
+enum IndiceAjuste {
+  ICL
+  IPC
+  MANUAL
+  NINGUNO
+}
+
+enum TipoIndice {
+  ICL
+  IPC
+}
+
+enum TipoAlerta {
+  VENCIMIENTO_PROXIMO
+  VENCIDO
+  COMPROBANTE_FALTANTE
+  FACTURA_FALTANTE
+  AJUSTE_PROXIMO
+}
+
+enum AlertaRefTipo {
+  VENCIMIENTO
+  AJUSTE
+  CONTRATO
+}
+
+enum CanalAlerta {
+  IN_APP
+  EMAIL
+  TELEGRAM
+}
+
+enum EstadoAlerta {
+  PENDIENTE
+  ENVIADA
+  DESCARTADA
+}
+
+enum EstadoJobRun {
+  RUNNING
+  OK
+  ERROR
+}
+
+enum RolUsuario {
+  PROPIETARIO
+  FAMILIAR
+}
+
+// ----------------------------- Modelos -----------------------------
+
+model Usuario {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  nombre       String
+  passwordHash String
+  rol          RolUsuario @default(FAMILIAR)
+  activo       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  archivosSubidos Archivo[]
+}
+
+model Inmueble {
+  id                  String       @id @default(cuid())
+  alias               String       @unique
+  direccion           String
+  localidad           String?
+  provincia           String?
+  tipo                TipoInmueble @default(DEPARTAMENTO)
+  partidaInmobiliaria String? // partida ABL/AGIP
+  notas               String?
+  activo              Boolean      @default(true)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  cuentasServicio CuentaServicio[]
+  contratos       Contrato[]
+}
+
+/// Identificador de cliente ante un proveedor (nº cuenta Aysa, cliente Edenor, partida, póliza…).
+/// Seguros: proveedor=SEGURO, identificador=nº de póliza, nombreProveedor=aseguradora.
+model CuentaServicio {
+  id                    String    @id @default(cuid())
+  inmuebleId            String
+  proveedor             Proveedor
+  nombreProveedor       String? // texto libre si proveedor = OTRO / SEGURO / EXPENSAS
+  identificador         String // nº cuenta / partida / nº cliente / nº póliza
+  titular               String?
+  fechaRenovacionPoliza DateTime? @db.Date // solo seguros
+  notas                 String?
+  activo                Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  inmueble     Inmueble               @relation(fields: [inmuebleId], references: [id])
+  obligaciones ObligacionRecurrente[]
+
+  @@unique([inmuebleId, proveedor, identificador])
+}
+
+model Inquilino {
+  id        String        @id @default(cuid())
+  tipo      TipoInquilino @default(PERSONA)
+  nombre    String // nombre y apellido, o razón social
+  cuitCuil  String?
+  dni       String?
+  email     String?
+  telefono  String?
+  notas     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  contratos ContratoInquilino[]
+}
+
+model Contrato {
+  id                      String           @id @default(cuid())
+  inmuebleId              String
+  fechaFirma              DateTime         @db.Date
+  fechaInicio             DateTime         @db.Date
+  fechaFin                DateTime         @db.Date
+  destino                 DestinoContrato  @default(VIVIENDA)
+  regimenNormativo        RegimenNormativo @default(POST_DNU_70_2023)
+  monedaAlquiler          Moneda           @default(ARS)
+  montoAlquilerInicial    Decimal          @db.Decimal(14, 2)
+  diaVencimientoAlquiler  Int // 1-31
+  periodicidadAjusteMeses Int? // 3/6/12; null si indicePactado = NINGUNO
+  fechaBaseAjuste         DateTime?        @db.Date
+  indicePactado           IndiceAjuste     @default(NINGUNO)
+  indiceFallback          IndiceAjuste?
+  depositoGarantia        Decimal?         @db.Decimal(14, 2)
+  depositoMoneda          Moneda?
+  estado                  EstadoContrato   @default(BORRADOR)
+  notas                   String?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  inmueble     Inmueble               @relation(fields: [inmuebleId], references: [id])
+  inquilinos   ContratoInquilino[]
+  obligaciones ObligacionRecurrente[]
+  vencimientos Vencimiento[]
+  ajustes      AjusteAlquiler[]
+  archivos     Archivo[]
+
+  // Exclusion constraint (no solapar VIGENTES por inmueble) en migración SQL manual: requiere btree_gist.
+  @@index([inmuebleId, estado])
+}
+
+model ContratoInquilino {
+  contratoId  String
+  inquilinoId String
+  rol         RolContratoInquilino @default(TITULAR)
+
+  contrato  Contrato  @relation(fields: [contratoId], references: [id], onDelete: Cascade)
+  inquilino Inquilino @relation(fields: [inquilinoId], references: [id])
+
+  @@id([contratoId, inquilinoId])
+}
+
+/// Plantilla: QUÉ se paga, CADA CUÁNTO, QUIÉN lo paga y QUIÉN lo soporta.
+model ObligacionRecurrente {
+  id                  String         @id @default(cuid())
+  contratoId          String
+  cuentaServicioId    String? // null para ALQUILER
+  tipo                TipoObligacion
+  descripcion         String?
+  pagadorOperativo    Parte // quién paga / presenta comprobante
+  aCargoDe            Parte // quién soporta económicamente el gasto
+  requiereComprobante Boolean        @default(false)
+  montoTipo           MontoTipo
+  moneda              Moneda         @default(ARS)
+  montoEstimado       Decimal?       @db.Decimal(14, 2)
+  debitoAutomatico    Boolean        @default(false)
+  periodicidad        Periodicidad
+  diaVencimiento      Int? // día del mes típico de vencimiento
+  diasAlertaPrevia    Int            @default(5)
+  activa              Boolean        @default(true)
+  vigenteDesde        DateTime?      @db.Date
+  vigenteHasta        DateTime?      @db.Date
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  contrato       Contrato        @relation(fields: [contratoId], references: [id])
+  cuentaServicio CuentaServicio? @relation(fields: [cuentaServicioId], references: [id])
+  vencimientos   Vencimiento[]
+}
+
+/// Instancia materializada de una obligación para un período concreto.
+/// Snapshots inmutables: cambios en la plantilla solo afectan períodos futuros.
+model Vencimiento {
+  id           String @id @default(cuid())
+  obligacionId String
+  contratoId   String // desnormalizado para consultas
+
+  periodoDesde DateTime @db.Date
+  periodoHasta DateTime @db.Date
+  periodoLabel String // "2026-06", "2026-05/06", "2026" …
+
+  fechaVencimiento DateTime @db.Date
+  moneda           Moneda
+
+  montoEsperado   Decimal? @db.Decimal(14, 2) // NULL para variables sin factura — nunca 0
+  montoFacturado  Decimal? @db.Decimal(14, 2)
+  facturaRecibida Boolean  @default(false)
+
+  // snapshots de la plantilla al materializar
+  pagadorOperativo    Parte
+  aCargoDe            Parte
+  requiereComprobante Boolean
+
+  estadoFactura     EstadoFactura
+  estadoPago        EstadoPago        @default(SIN_PAGOS)
+  comprobanteEstado ComprobanteEstado @default(NO_REQUIERE)
+  anulacionMotivo   String?
+  notas             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  obligacion   ObligacionRecurrente @relation(fields: [obligacionId], references: [id])
+  contrato     Contrato             @relation(fields: [contratoId], references: [id])
+  aplicaciones PagoAplicacion[]
+  archivos     Archivo[]
+  ingestas     EmailIngesta[]
+
+  @@unique([obligacionId, periodoDesde]) // idempotencia del job de materialización
+  @@index([contratoId, fechaVencimiento])
+  @@index([estadoPago, fechaVencimiento])
+}
+
+/// Un pago puede cubrir varios vencimientos (alquiler + servicios juntos).
+model Pago {
+  id         String    @id @default(cuid())
+  fecha      DateTime  @db.Date
+  moneda     Moneda
+  montoTotal Decimal   @db.Decimal(14, 2)
+  medio      MedioPago
+  pagadoPor  Parte
+  referencia String? // nº operación / CBU origen
+  notas      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  aplicaciones PagoAplicacion[]
+  archivos     Archivo[]
+}
+
+/// Σ aplicaciones de un vencimiento = su monto pagado; Σ de un pago ≤ montoTotal.
+model PagoAplicacion {
+  id            String  @id @default(cuid())
+  pagoId        String
+  vencimientoId String
+  moneda        Moneda
+  monto         Decimal @db.Decimal(14, 2)
+
+  pago        Pago        @relation(fields: [pagoId], references: [id], onDelete: Cascade)
+  vencimiento Vencimiento @relation(fields: [vencimientoId], references: [id])
+
+  @@unique([pagoId, vencimientoId])
+}
+
+/// FKs explícitas + CHECK "exactamente uno" (en migración SQL manual). Nunca polimórfico.
+model Archivo {
+  id             String      @id @default(cuid())
+  tipo           TipoArchivo
+  pagoId         String?
+  vencimientoId  String?
+  contratoId     String?
+  nombreOriginal String
+  mime           String
+  tamanoBytes    Int
+  checksum       String // sha256 hex
+  storagePath    String      @unique
+  subidoPorId    String?
+  createdAt      DateTime    @default(now())
+
+  pago        Pago?          @relation(fields: [pagoId], references: [id])
+  vencimiento Vencimiento?   @relation(fields: [vencimientoId], references: [id])
+  contrato    Contrato?      @relation(fields: [contratoId], references: [id])
+  subidoPor   Usuario?       @relation(fields: [subidoPorId], references: [id])
+  ingestas    EmailIngesta[]
+}
+
+/// Hito de ajuste; el cálculo puede ser automático pero la APLICACIÓN requiere confirmación humana.
+model AjusteAlquiler {
+  id            String       @id @default(cuid())
+  contratoId    String
+  fechaEfectiva DateTime     @db.Date
+  periodoDesde  DateTime     @db.Date // primer período al que aplica
+  moneda        Moneda
+  indiceUsado   IndiceAjuste
+  coeficiente   Decimal?     @db.Decimal(20, 8)
+  montoAnterior Decimal      @db.Decimal(14, 2)
+  montoNuevo    Decimal      @db.Decimal(14, 2)
+  aplicado      Boolean      @default(false)
+  notas         String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  contrato Contrato @relation(fields: [contratoId], references: [id])
+
+  @@unique([contratoId, periodoDesde])
+}
+
+model Alerta {
+  id              String        @id @default(cuid())
+  refTipo         AlertaRefTipo
+  refId           String
+  tipo            TipoAlerta
+  canal           CanalAlerta
+  fechaProgramada DateTime      @db.Date
+  estado          EstadoAlerta  @default(PENDIENTE)
+  mensaje         String?
+  attempts        Int           @default(0)
+  lastError       String?
+  nextRetryAt     DateTime?
+  enviadaAt       DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([refTipo, refId, tipo, canal]) // permite Email Y Telegram del mismo evento
+  @@index([estado, fechaProgramada])
+}
+
+model ValorIndice {
+  id     String     @id @default(cuid())
+  indice TipoIndice
+  fecha  DateTime   @db.Date // ICL: diario; IPC: primer día del mes
+  valor  Decimal    @db.Decimal(20, 8)
+
+  @@unique([indice, fecha])
+}
+
+/// Rate-limit de login: contador de fallos por clave (email normalizado).
+model IntentoLogin {
+  clave          String    @id
+  fallidos       Int       @default(0)
+  bloqueadoHasta DateTime?
+  updatedAt      DateTime  @updatedAt
+}
+
+enum EstadoIngesta {
+  PROCESADO
+  REVISION // dudoso/ambiguo: requiere decisión humana — nunca se descarta solo
+  DESCARTADO // descartado por un humano desde la cola de revisión
+}
+
+/// Registro de cada email procesado de la casilla dedicada (factura digital).
+model EmailIngesta {
+  id          String        @id @default(cuid())
+  messageId   String        @unique // idempotencia
+  remitente   String
+  asunto      String
+  fecha       DateTime
+  estado      EstadoIngesta
+  motivo      String? // por qué quedó en REVISION
+  payload     Json? // datos extraídos del PDF
+  vencimientoId String?
+  archivoId   String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  vencimiento Vencimiento? @relation(fields: [vencimientoId], references: [id])
+  archivo     Archivo?     @relation(fields: [archivoId], references: [id])
+
+  @@index([estado, fecha])
+}
+
+/// Historial de ejecuciones del worker (locks/retries/dedupe se apoyan acá).
+model JobRun {
+  id       String       @id @default(cuid())
+  job      String
+  inicio   DateTime     @default(now())
+  fin      DateTime?
+  estado   EstadoJobRun @default(RUNNING)
+  error    String?
+  metricas Json?
+
+  @@index([job, inicio])
+}

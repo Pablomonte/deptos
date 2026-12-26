@@ -1,0 +1,79 @@
+# Stack autocontenido y portable (local o cualquier VPS).
+# Dev:        docker compose up -d postgres   (la app con `npm run dev`)
+# Deploy:     docker compose --profile app up -d --build
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-deptos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deptos_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-deptos}
+      TZ: America/Argentina/Buenos_Aires
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-deptos} -d ${POSTGRES_DB:-deptos}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: aplica migraciones y termina; app y worker esperan a que complete.
+  migrate:
+    profiles: ["app"]
+    build: .
+    command: npx prisma migrate deploy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-deptos}:${POSTGRES_PASSWORD:-deptos_dev}@postgres:5432/${POSTGRES_DB:-deptos}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-deptos}:${POSTGRES_PASSWORD:-deptos_dev}@postgres:5432/${POSTGRES_DB:-deptos}
+      AUTH_SECRET: ${AUTH_SECRET}
+      AUTH_TRUST_HOST: "true" # acceso por IP/hostname de LAN sin AUTH_URL fijo
+      STORAGE_DIR: /data/storage
+      TZ: America/Argentina/Buenos_Aires
+    volumes:
+      - ./storage:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    command: npm run worker
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-deptos}:${POSTGRES_PASSWORD:-deptos_dev}@postgres:5432/${POSTGRES_DB:-deptos}
+      STORAGE_DIR: /data/storage
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      IMAP_HOST: ${IMAP_HOST:-imap.gmail.com}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASS: ${IMAP_PASS:-}
+      TZ: America/Argentina/Buenos_Aires
+    volumes:
+      - ./storage:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

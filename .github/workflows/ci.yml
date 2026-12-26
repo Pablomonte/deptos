@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: deptos
+          POSTGRES_PASSWORD: deptos_ci
+          POSTGRES_DB: deptos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U deptos -d deptos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://deptos:deptos_ci@localhost:5432/deptos
+      AUTH_SECRET: ci-secret-no-real
+      TZ: America/Argentina/Buenos_Aires
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx prisma generate
+
+      - run: npm run lint
+
+      - run: npx tsc --noEmit
+
+      # la suite crea y migra su propia DB (deptos_test) en global-setup
+      - run: npm test
+
+      - run: npm run build
