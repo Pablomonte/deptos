@@ -50,3 +50,52 @@ export async function autenticarCredenciales(
   });
   return null;
 }
+
+const MIN_PASSWORD = 10;
+const PASSWORD_DE_EJEMPLO = "cambiame123"; // default del seed: pública en el repo
+
+function validarPasswordNueva(password: string): void {
+  if (password === PASSWORD_DE_EJEMPLO) {
+    throw new Error("Esa es la contraseña de ejemplo, que es pública: elegí otra");
+  }
+  if (password.length < MIN_PASSWORD) {
+    throw new Error(`La contraseña nueva debe tener al menos ${MIN_PASSWORD} caracteres`);
+  }
+  if (Buffer.byteLength(password) > 72) {
+    throw new Error("La contraseña nueva es demasiado larga"); // bcrypt ignora el resto
+  }
+}
+
+/**
+ * Cambia el email y/o la contraseña del propio usuario. Exige la contraseña
+ * actual (con el rate-limit del login) y valida todo antes de escribir.
+ */
+export async function cambiarCredenciales(
+  prisma: PrismaClient,
+  input: { emailActual: string; passwordActual: string; emailNuevo: string; passwordNueva?: string },
+): Promise<void> {
+  const email = normalizarEmail(input.emailNuevo);
+  const cambiaEmail = email !== normalizarEmail(input.emailActual);
+  if (!cambiaEmail && !input.passwordNueva) throw new Error("No hay nada para cambiar");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("El email no es válido");
+  if (input.passwordNueva) validarPasswordNueva(input.passwordNueva);
+
+  const usuario = await autenticarCredenciales(prisma, {
+    email: input.emailActual,
+    password: input.passwordActual,
+  });
+  if (!usuario) {
+    throw new Error("La contraseña actual no es correcta (tras varios intentos se bloquea un rato)");
+  }
+  if (cambiaEmail && (await prisma.usuario.findUnique({ where: { email } }))) {
+    throw new Error("Ese email ya está en uso");
+  }
+
+  await prisma.usuario.update({
+    where: { id: usuario.id },
+    data: {
+      email,
+      ...(input.passwordNueva ? { passwordHash: await bcrypt.hash(input.passwordNueva, 12) } : {}),
+    },
+  });
+}

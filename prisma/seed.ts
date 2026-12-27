@@ -14,16 +14,20 @@ async function main() {
   // --- Usuario propietario ---
   const email = process.env.SEED_USER_EMAIL ?? "propietario@example.com";
   const password = process.env.SEED_USER_PASSWORD ?? "cambiame123";
-  await prisma.usuario.upsert({
-    where: { email },
-    update: {},
-    create: {
-      email,
-      nombre: "Propietario",
-      passwordHash: await bcrypt.hash(password, 12),
-      rol: "PROPIETARIO",
-    },
-  });
+  // Con usuarios ya cargados no se recrea el de ejemplo (su contraseña es pública),
+  // p. ej. si el propietario cambió su email. Para sumar otro: SEED_USER_EMAIL.
+  if (process.env.SEED_USER_EMAIL || (await prisma.usuario.count()) === 0) {
+    await prisma.usuario.upsert({
+      where: { email },
+      update: {},
+      create: {
+        email,
+        nombre: "Propietario",
+        passwordHash: await bcrypt.hash(password, 12),
+        rol: "PROPIETARIO",
+      },
+    });
+  }
 
   if (process.env.SEED_DEMO !== "1") {
     console.log("Seed OK (solo usuario). Datos demo: correr con SEED_DEMO=1.");

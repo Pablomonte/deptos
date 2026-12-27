@@ -17,6 +17,10 @@ aparece un aviso. Tras varios intentos fallidos el acceso se bloquea unos minuto
 Arriba siempre tenés el **menú**: Dashboard · Vencimientos · Ingesta · Contratos · Inmuebles ·
 Inquilinos · Reportes, con tu email y el botón **Salir**.
 
+**Para cambiar tu email o contraseña**, tocá tu email arriba a la derecha (**Mi cuenta**). Pide la
+contraseña actual y, al guardar, hay que volver a ingresar. Si seguís usando la contraseña de ejemplo,
+cambiala: es pública.
+
 ---
 
 ## 2. Orden recomendado para cargar todo

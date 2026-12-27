@@ -45,7 +45,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 </Link>
               ))}
             </div>
-            <span className="ml-auto text-slate-400">{session.user.email}</span>
+            <Link
+              href="/cuenta"
+              title="Mi cuenta: cambiar email o contraseña"
+              className="ml-auto text-slate-500 transition-colors hover:text-indigo-600"
+            >
+              {session.user.email}
+            </Link>
             <form
               action={async () => {
                 "use server";

@@ -28,11 +28,19 @@ async function login(_prev: EstadoAccion, formData: FormData): Promise<EstadoAcc
   }
 }
 
-export default function LoginPage() {
+export default async function LoginPage(props: {
+  searchParams: Promise<{ actualizada?: string }>;
+}) {
+  const { actualizada } = await props.searchParams;
   return (
     <main className={`mx-auto mt-24 max-w-sm p-8 ${card}`}>
       <h1 className="mb-1 text-2xl font-bold tracking-tight">Deptos</h1>
       <p className="mb-6 text-slate-500">Ingresá con tu cuenta</p>
+      {actualizada && (
+        <p className="mb-3 rounded-lg bg-green-100 px-3 py-2 text-green-800">
+          ✓ Datos actualizados. Entrá con tu email y contraseña nuevos.
+        </p>
+      )}
       <FormConError action={login} className="flex flex-col gap-3">
         <input name="email" type="email" required placeholder="email" className={`${input} py-2`} />
         <input
